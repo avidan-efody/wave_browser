@@ -84,7 +84,7 @@ export function loadBundledStory(): void {
     if (text == null) continue;
     let scanned;
     try {
-      scanned = scanText(text, spec.pattern, 'ps');
+      scanned = scanText(text, spec.pattern, 'ps', spec.timeRegex);
     } catch {
       continue;
     }
@@ -97,6 +97,7 @@ export function loadBundledStory(): void {
       'ps',
       parsed.minTime,
       parsed.maxTime,
+      spec.timeRegex,
     );
     waveformData[built.signal.path] = built.data;
     logSignals.push(built.signal);

@@ -732,7 +732,7 @@ def get_adapter(vendor: str = "verdi") -> BaseAdapter:
     name = vendor.lower()
     if name == "verdi":
         return VerdiAdapter()
-    if name == "verilator":
+    if name in ("verilator", "xezim"):
         from .verilator_adapter import VerilatorAdapter
-        return VerilatorAdapter()
+        return VerilatorAdapter(simulator="xezim" if name == "xezim" else "Verilator")
     raise ValueError(f"Unsupported vendor: {vendor}")

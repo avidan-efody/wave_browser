@@ -26,14 +26,14 @@ _UNIT_PS = {
     "s": 1e12,
 }
 
-# First alternative that matches wins. A missing unit means the number is
-# already in the waveform database's time unit.
-_TIME_RE = re.compile(
-    r"@\s*(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)?"
-    r"|\[\s*(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)?\s*\]"
-    r"|\b(?:time|t)\s*[:=]\s*(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)?"
-    r"|^\s*(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)\b"
-    r"|\b(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)\b",
+# Decimal ns/us/ms. Used only when it matches a message exactly once.
+# Keep this in sync with DEFAULT_TIME_REGEX in frontend/src/logs/time.ts.
+DEFAULT_TIME_REGEX = r"[0-9]+\.[0-9]+[ ]{0,1}(ns|us|ms|nS|uS|mS)"
+
+_NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+_UNIT = re.compile(r"fs|ps|ns|us|µs|ms|s", re.IGNORECASE)
+_ATTACHED = re.compile(
+    r"([0-9]+(?:\.[0-9]+)?)[ ]{0,1}(fs|ps|ns|us|µs|ms|s)",
     re.IGNORECASE,
 )
 
@@ -57,15 +57,55 @@ def to_db_time(value: float, unit: Optional[str], db_unit: str) -> int:
     return int(round(value * src / dst))
 
 
-def extract_time(line: str, db_unit: str) -> Optional[int]:
-    """Pull the first timestamp out of a log line. None when there is no time."""
-    match = _TIME_RE.search(line)
-    if not match:
+def resolve_time_regex(time_regex: Optional[str]) -> re.Pattern[str]:
+    text = (time_regex or "").strip() or DEFAULT_TIME_REGEX
+    return re.compile(text)
+
+
+def time_from_match(match: re.Match[str], db_unit: str) -> Optional[int]:
+    """Read a number and unit from the one regex match. None when it has no number."""
+    value: Optional[float] = None
+    unit: Optional[str] = None
+    for group in match.groups():
+        if not group:
+            continue
+        if value is None and _NUMBER.fullmatch(group):
+            value = float(group)
+            continue
+        if unit is None and _UNIT.fullmatch(group):
+            unit = group
+    attached = _ATTACHED.search(match.group(0))
+    if attached:
+        attached_value = float(attached.group(1))
+        if value is None:
+            value = attached_value
+        if unit is None and value == attached_value:
+            unit = attached.group(2)
+    if value is None:
         return None
-    for index in range(1, 11, 2):
-        if match.group(index) is not None:
-            return to_db_time(float(match.group(index)), match.group(index + 1), db_unit)
-    return None
+    return to_db_time(value, unit, db_unit)
+
+
+def unique_time(line: str, compiled: re.Pattern[str], db_unit: str) -> tuple[Optional[int], bool]:
+    """
+    Return ``(time, ambiguous)``.
+
+    ``ambiguous`` is true when the time regex matches zero times or more than
+    once, or the single match has no number. A missing time is not time 0.
+    """
+    matches = [item for item in compiled.finditer(line) if item.end() > item.start()]
+    if len(matches) != 1:
+        return None, True
+    value = time_from_match(matches[0], db_unit)
+    if value is None:
+        return None, True
+    return value, False
+
+
+def extract_time(line: str, db_unit: str, time_regex: Optional[str] = None) -> Optional[int]:
+    """Time of the line when the time regex matches exactly once."""
+    value, _ambiguous = unique_time(line, resolve_time_regex(time_regex), db_unit)
+    return value
 
 
 def _iter_lines(path: Path, cancel: Optional[Callable[[], bool]]) -> Iterator[tuple[int, str]]:
@@ -105,6 +145,7 @@ def scan_log(
     pattern: str,
     db_unit: str,
     *,
+    time_regex: Optional[str] = None,
     preview_limit: int = PREVIEW_LIMIT,
     event_limit: int = EVENT_LIMIT,
     cancel: Optional[Callable[[], bool]] = None,
@@ -117,11 +158,13 @@ def scan_log(
     - ``{"type": "error", "detail": "..."}`` on timeout
     """
     regex = re.compile(pattern)
+    time_re = resolve_time_regex(time_regex)
     preview_cap = max(1, min(preview_limit, 500))
     event_cap = max(1, min(event_limit, EVENT_LIMIT))
     preview: list[dict] = []
     events: list[dict] = []
     match_count = 0
+    time_ambiguous = False
     preview_sent_full = False
     last_flushed = 0
     started = time.monotonic()
@@ -141,7 +184,9 @@ def scan_log(
                 yield preview_msg()
             continue
         match_count += 1
-        parsed = extract_time(text, db_unit)
+        parsed, ambiguous = unique_time(text, time_re, db_unit)
+        if ambiguous:
+            time_ambiguous = True
         if len(preview) < preview_cap:
             preview.append({"line": line_no, "text": text, "time": parsed})
         if parsed is not None and len(events) < event_cap:
@@ -156,6 +201,7 @@ def scan_log(
                 "match_count": match_count,
                 "too_wide": True,
                 "timed_count": 0,
+                "time_ambiguous": time_ambiguous,
                 "events": [],
             }
             return
@@ -168,5 +214,6 @@ def scan_log(
         "match_count": match_count,
         "too_wide": False,
         "timed_count": len(events),
+        "time_ambiguous": time_ambiguous,
         "events": events,
     }

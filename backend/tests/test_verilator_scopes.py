@@ -33,3 +33,15 @@ def test_bus_example_tags_interface_and_package():
     ]
     assert "bus" not in shown
     adapter.close()
+
+
+def test_xezim_vendor_reads_vcd():
+    from adapters.verdi_adapter import get_adapter
+
+    if not BUS_VCD.is_file():
+        pytest.skip("bus VCD missing")
+    adapter = get_adapter("xezim")
+    adapter.open(str(BUS_VCD))
+    assert adapter.get_info().simulator == "xezim"
+    assert any(scope.name == "tb_bus" for scope in adapter.get_top_scopes())
+    adapter.close()

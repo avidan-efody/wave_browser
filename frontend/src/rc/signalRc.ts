@@ -15,6 +15,8 @@ import { newId } from '../utils/id';
 export interface LogCommand {
   file: string;
   pattern: string;
+  /** Regex that must match the message time exactly once. */
+  timeRegex?: string | null;
 }
 
 export interface ParsedSignalRc {
@@ -126,9 +128,19 @@ function parseAddLog(line: string): LogCommand | null {
   const tokens = tokenize(line);
   if (tokens[0] !== '#--addLog' || tokens.length < 3) return null;
   const file = tokens[1];
-  const pattern = tokens.slice(2).join(' ');
+  const patternTokens: string[] = [];
+  let timeRegex: string | null = null;
+  for (let index = 2; index < tokens.length; index += 1) {
+    if (tokens[index] === '-time_regex') {
+      timeRegex = tokens[index + 1] ?? null;
+      index += 1;
+      continue;
+    }
+    patternTokens.push(tokens[index]);
+  }
+  const pattern = patternTokens.join(' ');
   if (!file || !pattern) return null;
-  return { file, pattern };
+  return { file, pattern, timeRegex };
 }
 
 function parseAddNote(
@@ -355,9 +367,10 @@ export function formatSignalRc(input: FormatSignalRcInput): string {
     lines.push(`#--addNote ${note.time.toFixed(6)} ${noteRcPath(note.signalPath)} ${quote(note.text)}`);
   }
   if (input.logs.length > 0) {
-    lines.push('', '; Log traces. #--addLog file regex');
+    lines.push('', '; Log traces. #--addLog file regex -time_regex value');
     for (const log of input.logs) {
-      lines.push(`#--addLog ${quote(log.file)} ${quote(log.pattern)}`);
+      const timeFlag = log.timeRegex ? ` -time_regex ${quote(log.timeRegex)}` : '';
+      lines.push(`#--addLog ${quote(log.file)} ${quote(log.pattern)}${timeFlag}`);
     }
   }
   lines.push('');

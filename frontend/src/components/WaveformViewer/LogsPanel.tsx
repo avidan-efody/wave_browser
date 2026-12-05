@@ -10,6 +10,7 @@ import { filesApi } from '../../api';
 import { bundledLogList, waveDirectory, type ListedLog } from '../../logs/bundled';
 import { buildLogSignal, loadLogPreview } from '../../logs/query';
 import type { LogDone, LogLine } from '../../logs/scan';
+import { DEFAULT_TIME_REGEX } from '../../logs/time';
 import { useWaveformStore } from '../../store';
 
 type Phase = 'idle' | 'scanning' | 'ready' | 'wide' | 'error';
@@ -61,6 +62,7 @@ export function LogsPanel() {
     isDemoMode,
     logTraces,
     addLogSignal,
+    selectedSignal,
     selectedLogEvent,
     selectLogEvent,
     viewStart,
@@ -71,6 +73,9 @@ export function LogsPanel() {
   const [listError, setListError] = useState<string | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [pattern, setPattern] = useState('');
+  const [timeRegex, setTimeRegex] = useState(DEFAULT_TIME_REGEX);
+  const [timeWarning, setTimeWarning] = useState(false);
+  const [timeAmbiguous, setTimeAmbiguous] = useState(false);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [phase, setPhase] = useState<Phase>('idle');
   const [matchCount, setMatchCount] = useState<number | null>(null);
@@ -80,6 +85,7 @@ export function LogsPanel() {
   const activeRow = useRef<HTMLDivElement | null>(null);
 
   const timeUnit = currentSession?.time_unit || 'ps';
+  const activeTimeRegex = timeRegex.trim() || DEFAULT_TIME_REGEX;
   const waveDb = currentSession?.wave_db;
   const selected = files.find((file) => file.path === selectedPath) ?? null;
 
@@ -87,22 +93,31 @@ export function LogsPanel() {
     seeded.current = false;
     setSelectedPath(null);
     setPattern('');
+    setTimeRegex(DEFAULT_TIME_REGEX);
+    setTimeWarning(false);
   }, [currentSession?.id]);
 
   useEffect(() => {
     if (seeded.current || logTraces.length === 0) return;
     seeded.current = true;
     setPattern(logTraces[0].pattern);
+    setTimeRegex(logTraces[0].timeRegex || DEFAULT_TIME_REGEX);
     setSelectedPath(logTraces[0].logPath);
   }, [logTraces]);
 
+  const logTracesRef = useRef(logTraces);
+  logTracesRef.current = logTraces;
+
   useEffect(() => {
-    if (!selectedLogEvent) return;
-    const trace = logTraces.find((item) => item.signalPath === selectedLogEvent.signalPath);
+    const path = selectedLogEvent?.signalPath ?? selectedSignal;
+    if (!path) return;
+    const trace = logTracesRef.current.find((item) => item.signalPath === path);
     if (!trace) return;
     setSelectedPath(trace.logPath);
     setPattern(trace.pattern);
-  }, [selectedLogEvent, logTraces]);
+    setTimeRegex(trace.timeRegex || DEFAULT_TIME_REGEX);
+    setTimeWarning(false);
+  }, [selectedSignal, selectedLogEvent]);
 
   useEffect(() => {
     let cancelled = false;
@@ -153,7 +168,7 @@ export function LogsPanel() {
       setPhase(trimmed.trim() ? 'scanning' : 'idle');
       setError(null);
       if (!trimmed.trim()) setEvents([]);
-      loadLogPreview(selected, trimmed, timeUnit, {
+      loadLogPreview(selected, trimmed, timeUnit, activeTimeRegex, {
         signal: controller.signal,
         onPreview: (preview) => {
           if (!controller.signal.aborted) setLines(preview);
@@ -164,10 +179,12 @@ export function LogsPanel() {
           setPhase('idle');
           setMatchCount(null);
           setEvents([]);
+          setTimeAmbiguous(false);
           return;
         }
         setMatchCount(done.match_count);
         setEvents(done.events);
+        setTimeAmbiguous(done.time_ambiguous);
         setPhase(done.too_wide ? 'wide' : 'ready');
       }).catch((reason: unknown) => {
         if (controller.signal.aborted) return;
@@ -181,12 +198,13 @@ export function LogsPanel() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [selected, pattern, timeUnit]);
+  }, [selected, pattern, timeUnit, activeTimeRegex]);
 
   const shownLines = useMemo(() => {
     if (!selectedLogEvent || !selected) return lines;
     const trace = logTraces.find((item) => item.signalPath === selectedLogEvent.signalPath);
     if (!trace || trace.logPath !== selected.path || trace.pattern !== pattern.trim()) return lines;
+    if ((trace.timeRegex || DEFAULT_TIME_REGEX) !== activeTimeRegex) return lines;
     const present = lines.some(
       (line) => line.time === selectedLogEvent.time && sameMessage(line.text, selectedLogEvent.text),
     );
@@ -195,7 +213,7 @@ export function LogsPanel() {
       { line: 0, time: selectedLogEvent.time, text: selectedLogEvent.text },
       ...lines,
     ];
-  }, [lines, selected, selectedLogEvent, logTraces, pattern]);
+  }, [lines, selected, selectedLogEvent, logTraces, pattern, activeTimeRegex]);
 
   useEffect(() => {
     activeRow.current?.scrollIntoView({ block: 'nearest' });
@@ -217,6 +235,10 @@ export function LogsPanel() {
 
   const addToWave = () => {
     if (!selected || !canAdd || !currentSession) return;
+    if (timeAmbiguous) {
+      setTimeWarning(true);
+      return;
+    }
     const built = buildLogSignal(
       selected.name,
       selected.path,
@@ -225,7 +247,9 @@ export function LogsPanel() {
       timeUnit,
       currentSession.min_time,
       currentSession.max_time,
+      activeTimeRegex,
     );
+    setTimeWarning(false);
     addLogSignal(built.trace, built.signal, built.data);
   };
 
@@ -233,19 +257,41 @@ export function LogsPanel() {
     <div className="h-full min-h-0 flex flex-col bg-wave-panel" data-panel="logs">
       <div className="flex items-center gap-2 px-2 py-1.5 border-b border-wave-border">
         <span className="text-[11px] uppercase tracking-wide text-wave-text/50 shrink-0">Logs</span>
-        <input
-          value={pattern}
-          onChange={(event) => {
-            const next = event.target.value;
-            setPattern(next);
-            setPhase(next.trim() ? 'scanning' : 'idle');
-            setError(null);
-          }}
-          placeholder="Filter regex"
-          spellCheck={false}
-          className="flex-1 min-w-0 bg-wave-bg border border-wave-border rounded px-2 py-1 text-xs font-mono"
-          aria-label="Log regex filter"
-        />
+        <div className="flex-1 min-w-0 grid grid-cols-2 gap-x-1">
+          <input
+            value={pattern}
+            onChange={(event) => {
+              const next = event.target.value;
+              setPattern(next);
+              setPhase(next.trim() ? 'scanning' : 'idle');
+              setError(null);
+              setTimeWarning(false);
+            }}
+            placeholder="Filter regex"
+            spellCheck={false}
+            className="min-w-0 w-full bg-wave-bg border border-wave-border rounded px-2 py-1 text-xs font-mono"
+            aria-label="Log regex filter"
+          />
+          <input
+            value={timeRegex}
+            onChange={(event) => {
+              setTimeRegex(event.target.value);
+              setTimeWarning(false);
+              if (pattern.trim()) setPhase('scanning');
+            }}
+            placeholder={DEFAULT_TIME_REGEX}
+            spellCheck={false}
+            aria-invalid={timeWarning}
+            className={`min-w-0 w-full bg-wave-bg border rounded px-2 py-1 text-xs font-mono ${
+              timeWarning ? 'border-red-500' : 'border-wave-border'
+            }`}
+            aria-label="Time regex"
+          />
+          {timeWarning && <span />}
+          {timeWarning && (
+            <span className="text-[11px] leading-4 text-red-400">time regex 0 or multiple matches</span>
+          )}
+        </div>
         <button
           type="button"
           onClick={addToWave}

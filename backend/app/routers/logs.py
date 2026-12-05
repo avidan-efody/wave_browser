@@ -52,6 +52,7 @@ class LogSearchRequest(BaseModel):
     path: str
     pattern: str
     time_unit: str = "ps"
+    time_regex: Optional[str] = None
     preview_limit: int = PREVIEW_LIMIT
     event_limit: int = EVENT_LIMIT
 
@@ -74,6 +75,14 @@ async def search_log(body: LogSearchRequest, request: Request):
         re.compile(pattern)
     except re.error as exc:
         raise HTTPException(status_code=400, detail=f"Invalid regex: {exc}")
+    time_regex = (body.time_regex or "").strip() or None
+    if time_regex and len(time_regex) > 500:
+        raise HTTPException(status_code=400, detail="Time regex is too long")
+    if time_regex:
+        try:
+            re.compile(time_regex)
+        except re.error as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid time regex: {exc}")
 
     target = _resolve_file(body.path)
     cancel = threading.Event()
@@ -92,6 +101,7 @@ async def search_log(body: LogSearchRequest, request: Request):
                 target,
                 pattern,
                 body.time_unit or "ps",
+                time_regex=time_regex,
                 preview_limit=body.preview_limit,
                 event_limit=body.event_limit,
                 cancel=cancel.is_set,

@@ -16,10 +16,10 @@ cursor 315000.000000
 #--addNote 335000.000000 /tb_fifo_story/bit_expected "4/5 = 1, wanted 0"
 #--addNote 345000.000000 /tb_fifo_story/shift_reg "5/5 = 1, wanted 0"
 
-; Log traces. #--addLog file regex
-#--addLog cpu_instr.log "opcode=ADD rd"
-#--addLog pcie_tlp.log CplD
-#--addLog amba_axi.log "AXI AW"
+; Log traces. #--addLog file regex -time_regex value
+#--addLog cpu_instr.log "opcode=ADD rd" -time_regex (?:@|\[|time=|^|\s)\s*(\d+(?:\.\d+)?)\s*ps
+#--addLog pcie_tlp.log CplD -time_regex (?:@|\[|time=|^|\s)\s*(\d+(?:\.\d+)?)\s*ps
+#--addLog amba_axi.log "AXI AW" -time_regex (?:@|\[|time=|^|\s)\s*(\d+(?:\.\d+)?)\s*ps
 
 addGroup "Into the FIFO"
 addSignal -h 15 /tb_fifo_story/push

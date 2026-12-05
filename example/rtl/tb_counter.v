@@ -58,9 +58,12 @@ module tb_counter;
         $finish;
     end
 
-    // Dump waveforms. Verilator writes VCD; other simulators write FSDB.
+    // Dump waveforms. Verilator and xezim write VCD; VCS/Verdi write FSDB.
     initial begin
 `ifdef VERILATOR
+        $dumpfile("waves.vcd");
+        $dumpvars(0, tb_counter);
+`elsif XEZIM
         $dumpfile("waves.vcd");
         $dumpvars(0, tb_counter);
 `else

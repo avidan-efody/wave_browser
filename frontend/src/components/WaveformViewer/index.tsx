@@ -260,7 +260,11 @@ export function WaveformViewer() {
     signals: displayedSignals,
     markers,
     notes,
-    logs: logTraces.map((trace) => ({ file: trace.logName, pattern: trace.pattern })),
+    logs: logTraces.map((trace) => ({
+      file: trace.logName,
+      pattern: trace.pattern,
+      timeRegex: trace.timeRegex,
+    })),
     cursorTime,
     timeUnit: currentSession?.time_unit || 'ps',
   });

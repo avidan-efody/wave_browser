@@ -60,6 +60,9 @@ module tb_bus;
 `ifdef VERILATOR
         $dumpfile("waves.vcd");
         $dumpvars(0, tb_bus);
+`elsif XEZIM
+        $dumpfile("waves.vcd");
+        $dumpvars(0, tb_bus);
 `else
         $fsdbDumpfile("waves.fsdb");
         $fsdbDumpvars(0, tb_bus);

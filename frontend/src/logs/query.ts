@@ -8,7 +8,7 @@ import type { SignalInfo, WaveformData } from '../api/types';
 import type { LogTrace } from '../store/waveformStore';
 import { bundledLogText, resolveLogPath } from './bundled';
 import { type LogDone, type LogEvent, type LogLine, headLines, scanText, scanTextProgressive } from './scan';
-import { extractTime } from './time';
+import { resolveTimeRegex, matchMessageTime } from './time';
 
 export interface LogSearchHandlers {
   signal?: AbortSignal;
@@ -20,16 +20,25 @@ async function readError(response: Response): Promise<string> {
   return typeof body.detail === 'string' ? body.detail : 'Log search failed';
 }
 
-export async function readRemoteHead(path: string, timeUnit: string, signal?: AbortSignal): Promise<LogLine[]> {
+export async function readRemoteHead(
+  path: string,
+  timeUnit: string,
+  signal?: AbortSignal,
+  timeRegex?: string | null,
+): Promise<LogLine[]> {
+  const resolved = resolveTimeRegex(timeRegex);
   const url = `${getBackendUrl()}/api/logs/head?path=${encodeURIComponent(path)}&limit=200`;
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(await readError(response));
   const body = await response.json() as { lines: Array<{ line: number; text: string }> };
-  return body.lines.map((line) => ({
-    line: line.line,
-    text: line.text,
-    time: extractTime(line.text, timeUnit),
-  }));
+  return body.lines.map((line) => {
+    const hit = matchMessageTime(line.text, resolved, timeUnit);
+    return {
+      line: line.line,
+      text: line.text,
+      time: hit.ok ? hit.time : null,
+    };
+  });
 }
 
 export async function searchRemoteLog(
@@ -37,6 +46,7 @@ export async function searchRemoteLog(
   pattern: string,
   timeUnit: string,
   handlers: LogSearchHandlers = {},
+  timeRegex?: string | null,
 ): Promise<LogDone> {
   const response = await fetch(`${getBackendUrl()}/api/logs/search`, {
     method: 'POST',
@@ -45,6 +55,7 @@ export async function searchRemoteLog(
       path,
       pattern,
       time_unit: timeUnit,
+      time_regex: resolveTimeRegex(timeRegex),
       preview_limit: 200,
       event_limit: 2000,
     }),
@@ -73,6 +84,7 @@ export async function searchRemoteLog(
           match_count: message.match_count ?? 0,
           too_wide: Boolean(message.too_wide),
           timed_count: message.timed_count ?? 0,
+          time_ambiguous: Boolean(message.time_ambiguous),
           events: message.events ?? [],
         };
       }
@@ -86,13 +98,15 @@ export async function loadLogPreview(
   file: { path: string; bundled: boolean; name: string },
   pattern: string,
   timeUnit: string,
+  timeRegex: string | null | undefined,
   handlers: LogSearchHandlers = {},
 ): Promise<LogDone | null> {
   const trimmed = pattern.trim();
+  const resolved = resolveTimeRegex(timeRegex);
   if (!trimmed) {
     const lines = file.bundled
-      ? headLines(bundledLogText(file.name) ?? '', timeUnit)
-      : await readRemoteHead(file.path, timeUnit, handlers.signal);
+      ? headLines(bundledLogText(file.name) ?? '', timeUnit, undefined, resolved)
+      : await readRemoteHead(file.path, timeUnit, handlers.signal, resolved);
     handlers.onPreview?.(lines);
     return null;
   }
@@ -102,9 +116,9 @@ export async function loadLogPreview(
     const signal = handlers.signal ?? new AbortController().signal;
     return scanTextProgressive(text, trimmed, timeUnit, signal, (lines) => {
       handlers.onPreview?.(lines);
-    });
+    }, resolved);
   }
-  return searchRemoteLog(file.path, trimmed, timeUnit, handlers);
+  return searchRemoteLog(file.path, trimmed, timeUnit, handlers, resolved);
 }
 
 export async function queryLogEvents(
@@ -113,15 +127,17 @@ export async function queryLogEvents(
   waveDb: string | undefined,
   timeUnit: string,
   bundled: boolean,
+  timeRegex?: string | null,
 ): Promise<{ logPath: string; logName: string; done: LogDone }> {
   const logName = file.split(/[/\\]/).pop() || file;
+  const resolved = resolveTimeRegex(timeRegex);
   if (bundled) {
     const text = bundledLogText(logName);
     if (text == null) throw new Error(`Log not in the demo: ${logName}`);
-    return { logPath: logName, logName, done: scanText(text, pattern, timeUnit).done };
+    return { logPath: logName, logName, done: scanText(text, pattern, timeUnit, resolved).done };
   }
   const logPath = resolveLogPath(file, waveDb);
-  const done = await searchRemoteLog(logPath, pattern, timeUnit);
+  const done = await searchRemoteLog(logPath, pattern, timeUnit, {}, resolved);
   return { logPath, logName, done };
 }
 
@@ -133,6 +149,7 @@ export function buildLogSignal(
   timeUnit: string,
   start: number,
   end: number,
+  timeRegex?: string | null,
 ): { trace: LogTrace; signal: SignalInfo; data: WaveformData } {
   const signalPath = `${logName}/${pattern}`;
   const signal: SignalInfo = {
@@ -147,7 +164,13 @@ export function buildLogSignal(
     is_composite: false,
     has_members: false,
   };
-  const trace: LogTrace = { signalPath, logName, logPath, pattern };
+  const trace: LogTrace = {
+    signalPath,
+    logName,
+    logPath,
+    pattern,
+    ...(timeRegex ? { timeRegex } : {}),
+  };
   const data: WaveformData = {
     signal_path: signalPath,
     start_time: start,

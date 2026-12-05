@@ -43,6 +43,23 @@ chmod +x run_vericom.sh
 
 This creates KDB only (no FSDB without simulation).
 
+### Option C: Using xezim (VCD, no license)
+
+xezim is an open-source SystemVerilog simulator written in Rust. A local
+build is `../.tools/bin/xezim` (sources under `../.tools/src/xezim`).
+
+```bash
+chmod +x run_xezim.sh bus/run_xezim.sh fifo_story/run_xezim.sh
+./run_xezim.sh
+./bus/run_xezim.sh
+./fifo_story/run_xezim.sh
+```
+
+Each script passes `--wave` so `$dumpfile` / `$dumpvars` write `sim/waves.vcd`.
+Open that file with `vendor=xezim` or `vendor=verilator`; both read VCD.
+`hierarchy.tree.json`, when you still want interface and package kinds, comes
+from `run_verilator.sh`.
+
 ## Step 2: Test Backend Standalone
 
 Test NPI adapter directly without starting web server:

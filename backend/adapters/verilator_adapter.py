@@ -62,7 +62,8 @@ class _Signal:
 class VerilatorAdapter(BaseAdapter):
     """Hierarchy from Verilator JSON, value changes from VCD."""
 
-    def __init__(self) -> None:
+    def __init__(self, simulator: str = "Verilator") -> None:
+        self._simulator_name = simulator
         self._wave_path: Optional[str] = None
         self._design_path: Optional[str] = None
         self._info: Optional[DatabaseInfo] = None
@@ -125,7 +126,7 @@ class VerilatorAdapter(BaseAdapter):
             time_unit=time_unit,
             min_time=min_time,
             max_time=max_time,
-            simulator="Verilator",
+            simulator=self._simulator_name,
             is_completed=True,
         )
         return True

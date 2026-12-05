@@ -1,6 +1,10 @@
 /**
- * Pull a timestamp out of a transaction log line.
- * The same shapes are recognized on the server in backend/app/log_scan.py.
+ * Message time for a log line.
+ * The same rule is implemented in backend/app/log_scan.py.
+ *
+ * The default pattern is the message time only when it matches exactly once.
+ * A capture group that is a bare number is already in the database time unit.
+ * Otherwise the number and unit are read from that one match.
  */
 
 const UNIT_PS: Record<string, number> = {
@@ -12,8 +16,12 @@ const UNIT_PS: Record<string, number> = {
   s: 1e12,
 };
 
-const TIME_RE =
-  /@\s*(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)?|\[\s*(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)?\s*\]|\b(?:time|t)\s*[:=]\s*(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)?|^\s*(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)\b|\b(\d+(?:\.\d+)?)\s*(fs|ps|ns|us|µs|ms|s)\b/i;
+/** Decimal nanoseconds, microseconds, or milliseconds, with at most one space before the unit. */
+export const DEFAULT_TIME_REGEX = '[0-9]+\\.[0-9]+[ ]{0,1}(ns|us|ms|nS|uS|mS)';
+
+const ATTACHED_TIME = /([0-9]+(?:\.[0-9]+)?)[ ]{0,1}(fs|ps|ns|us|µs|ms|s)/i;
+const NUMBER_TEXT = /^[0-9]+(?:\.[0-9]+)?$/;
+const UNIT_TEXT = /^(?:fs|ps|ns|us|µs|ms|s)$/i;
 
 function normUnit(unit: string | undefined): string | null {
   if (!unit) return null;
@@ -29,18 +37,73 @@ function toDb(value: number, unit: string | undefined, dbUnit: string): number {
   return Math.round((value * src) / dst);
 }
 
-export function extractTime(line: string, dbUnit: string): number | null {
-  TIME_RE.lastIndex = 0;
-  const match = TIME_RE.exec(line);
-  if (!match) return null;
-  for (let index = 1; index <= 9; index += 2) {
-    if (match[index] != null) {
-      const value = Number(match[index]);
-      if (!Number.isFinite(value)) return null;
-      return toDb(value, match[index + 1], dbUnit);
-    }
+export function resolveTimeRegex(timeRegex?: string | null): string {
+  const text = timeRegex?.trim() || DEFAULT_TIME_REGEX;
+  try {
+    // Validate only. Matching uses a fresh global expression.
+    new RegExp(text);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Invalid regex';
+    throw new Error(`Invalid time regex: ${message}`);
   }
-  return null;
+  return text;
+}
+
+function timeFromMatch(match: RegExpExecArray, dbUnit: string): number | null {
+  let value: number | null = null;
+  let unit: string | undefined;
+  for (let index = 1; index < match.length; index += 1) {
+    const group = match[index];
+    if (group == null || group === '') continue;
+    if (value == null && NUMBER_TEXT.test(group)) {
+      value = Number(group);
+      continue;
+    }
+    if (!unit && UNIT_TEXT.test(group)) unit = group;
+  }
+  const attached = match[0].match(ATTACHED_TIME);
+  if (attached) {
+    const attachedValue = Number(attached[1]);
+    if (value == null) value = attachedValue;
+    if (!unit && value === attachedValue) unit = attached[2];
+  }
+  if (value == null || !Number.isFinite(value)) return null;
+  return toDb(value, unit, dbUnit);
+}
+
+export type TimeMatch =
+  | { ok: true; time: number }
+  | { ok: false; reason: 'none' | 'many' | 'invalid' };
+
+/** Accept the time only when `timeRegex` matches this line exactly once. */
+export function matchMessageTime(line: string, timeRegex: string, dbUnit: string): TimeMatch {
+  let regex: RegExp;
+  try {
+    regex = new RegExp(timeRegex, 'g');
+  } catch {
+    return { ok: false, reason: 'invalid' };
+  }
+  const matches: RegExpExecArray[] = [];
+  let found: RegExpExecArray | null;
+  while ((found = regex.exec(line))) {
+    if (found[0] === '') {
+      regex.lastIndex += 1;
+      if (regex.lastIndex > line.length) break;
+      continue;
+    }
+    matches.push(found);
+    if (matches.length > 1) break;
+  }
+  if (matches.length === 0) return { ok: false, reason: 'none' };
+  if (matches.length > 1) return { ok: false, reason: 'many' };
+  const time = timeFromMatch(matches[0], dbUnit);
+  if (time == null) return { ok: false, reason: 'none' };
+  return { ok: true, time };
+}
+
+export function extractTime(line: string, dbUnit: string, timeRegex?: string | null): number | null {
+  const hit = matchMessageTime(line, resolveTimeRegex(timeRegex), dbUnit);
+  return hit.ok ? hit.time : null;
 }
 
 /** Drop a leading timestamp so the value column can show the message. */

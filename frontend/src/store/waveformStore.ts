@@ -63,6 +63,8 @@ export interface LogTrace {
   /** Absolute path on the server, or the bundled file name. */
   logPath: string;
   pattern: string;
+  /** Regex that placed each arrow. Omitted on older traces. */
+  timeRegex?: string;
 }
 
 /** A comment pinned to one signal at one time. */

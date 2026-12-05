@@ -45,7 +45,7 @@ class ValueFormat(str, Enum):
 
 class SessionCreate(BaseModel):
     """Request to create a new session."""
-    vendor: str = Field(default="verdi", description="Database vendor (verdi, vcd, etc.)")
+    vendor: str = Field(default="verdi", description="Database vendor (verdi, verilator, xezim)")
     wave_db: Optional[str] = Field(None, description="Path to waveform database")
     design_db: Optional[str] = Field(None, description="Path to design database")
     

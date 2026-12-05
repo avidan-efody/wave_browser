@@ -62,6 +62,7 @@ export async function applySignalRc(
         session?.wave_db,
         timeUnit,
         useWaveformStore.getState().isDemoMode,
+        spec.timeRegex,
       );
       if (found.done.too_wide) {
         logWarnings.push(`${spec.file}: match is too wide`);
@@ -75,6 +76,7 @@ export async function applySignalRc(
         timeUnit,
         session?.min_time ?? 0,
         session?.max_time ?? 0,
+        spec.timeRegex,
       );
       useWaveformStore.getState().addLogSignal(built.trace, built.signal, built.data, true);
       logCount += 1;
