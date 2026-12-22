@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { X, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, Bookmark, Search, Save, Minus, FolderPlus, Download, MessageSquare } from 'lucide-react';
+import { X, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, Bookmark, Search, Save, Minus, FolderPlus, Download, MessageSquare, Copy, Check } from 'lucide-react';
 import { ExpandPaneButton, FitAllIcon, ResizeHandle, usePaneLayout } from '../layout/Panes';
 import { WaveformCanvas } from './WaveformCanvas';
 import { StoryPanel } from './StoryPanel';
@@ -15,6 +15,21 @@ import { useWaveformStore } from '../../store';
 import { buildLayout, layoutHeight } from '../../rc/layout';
 import { formatSignalRc } from '../../rc/signalRc';
 import { setRcSearchParam } from '../../hooks/useUrlParams';
+import { stripTimePrefix } from '../../logs/time';
+
+function valueAtTime(changes: { time: number; value: string }[] | undefined, time: number | null): string {
+  if (time == null || !changes || changes.length === 0) return '-';
+  let value = changes[0].value;
+  for (const change of changes) {
+    if (change.time > time) break;
+    value = change.value;
+  }
+  return value;
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
 
 export function WaveformViewer() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -33,6 +48,7 @@ export function WaveformViewer() {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; target: WaveMenuTarget } | null>(null);
   const [logsWidth, setLogsWidth] = useState<number | null>(null);
   const [bandHeight, setBandHeight] = useState(288);
+  const [copiedSelection, setCopiedSelection] = useState(false);
   const bandRef = useRef<HTMLDivElement>(null);
   const { maximized } = usePaneLayout();
   const waveFull = maximized === 'wave';
@@ -305,6 +321,27 @@ export function WaveformViewer() {
   const selectedDivider = waveRows.find(
     (row): row is Extract<typeof row, { type: 'divider' }> => row.type === 'divider' && row.id === selectedDividerId,
   );
+  const selectedInfo = displayedSignals.find((signal) => signal.path === selectedSignal);
+  const selectedIsLog = !!selectedSignal && logTraces.some((trace) => trace.signalPath === selectedSignal);
+  const selectedRawValue = selectedSignal
+    ? valueAtTime(waveformData[selectedSignal]?.changes, cursorTime)
+    : '';
+  const selectedValue = selectedIsLog ? (stripTimePrefix(selectedRawValue) || selectedRawValue) : selectedRawValue;
+  const selectionHover = selectedSignal
+    ? `${selectedSignal}\n${selectedRawValue}`
+    : '';
+
+  const copySelection = async () => {
+    if (!selectedSignal) return;
+    const text = `${selectedSignal}\n${selectedRawValue}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSelection(true);
+      window.setTimeout(() => setCopiedSelection(false), 1500);
+    } catch {
+      setCopiedSelection(false);
+    }
+  };
 
   if (!currentSession) {
     return (
@@ -616,51 +653,45 @@ export function WaveformViewer() {
         )}
       </div>
 
-      <div className="shrink-0 border-t border-wave-border bg-wave-panel px-4 py-1.5 flex items-center justify-between gap-3 overflow-hidden">
-        <div className="min-w-0 max-w-[50%] shrink-0 overflow-hidden text-xs text-wave-text/70">
-          {selectedDivider ? (
-            <span className="flex items-center gap-2 min-w-0">
-              <span className="text-wave-accent shrink-0">Divider:</span>{' '}
-              <span className="font-mono truncate">{selectedDivider.name || '(blank)'}</span>
-              <button
-                onClick={() => removeWaveRow(selectedDivider.id)}
-                className="p-0.5 hover:bg-wave-border rounded shrink-0"
-                title="Remove divider"
-              >
-                <X className="w-3 h-3" />
-              </button>
+      <div className="shrink-0 h-7 border-t border-wave-border bg-wave-panel px-4 flex items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-wave-text/70">
+        {selectedDivider ? (
+          <>
+            <span className="text-wave-accent shrink-0">Divider:</span>
+            <span className="min-w-0 flex-1 truncate font-mono" title={selectedDivider.name || '(blank)'}>
+              {selectedDivider.name || '(blank)'}
             </span>
-          ) : selectedSignal ? (
-            <span className="flex items-center gap-2 min-w-0">
-              <span className="text-wave-accent shrink-0">Selected:</span>
-              <span className="min-w-0 font-mono truncate" title={selectedSignal}>{selectedSignal}</span>
+            <button
+              onClick={() => removeWaveRow(selectedDivider.id)}
+              className="p-0.5 hover:bg-wave-border rounded shrink-0"
+              title="Remove divider"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </>
+        ) : selectedSignal ? (
+          <>
+            <span className="text-wave-accent shrink-0">Selected:</span>
+            <span className="min-w-0 max-w-[40%] truncate font-mono" title={selectionHover}>
+              {selectedInfo?.name || selectedSignal}
             </span>
-          ) : (
-            <span className="block truncate">Drag a name to reorder. Right-click a row to delete or rename.</span>
-          )}
-        </div>
-        {displayedSignals.length > 0 && (
-          <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-            {displayedSignals.map((signal) => (
-              <div
-                key={signal.path}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded text-xs cursor-pointer transition-colors ${
-                  selectedSignal === signal.path 
-                    ? 'bg-wave-accent/20 text-wave-accent border border-wave-accent/30' 
-                    : 'bg-wave-bg hover:bg-wave-border'
-                }`}
-                onClick={() => useWaveformStore.getState().setSelectedSignal(signal.path)}
-              >
-                <span>{signal.name}</span>
-                <button
-                  onClick={(e) => { e.stopPropagation(); removeSignal(signal.path); }}
-                  className="p-0.5 hover:bg-wave-border rounded"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ))}
-          </div>
+            <span
+              className={`min-w-0 flex-1 truncate font-mono ${selectedIsLog ? 'text-sky-300/90' : 'text-wave-signal-x'}`}
+              title={selectionHover}
+            >
+              {oneLine(selectedValue) || '-'}
+            </span>
+            <button
+              type="button"
+              onClick={() => { void copySelection(); }}
+              className="p-0.5 hover:bg-wave-border rounded shrink-0"
+              title={copiedSelection ? 'Copied path and value' : 'Copy path and value'}
+              aria-label={copiedSelection ? 'Copied path and value' : 'Copy path and value'}
+            >
+              {copiedSelection ? <Check className="w-3 h-3 text-wave-accent" /> : <Copy className="w-3 h-3" />}
+            </button>
+          </>
+        ) : (
+          <span className="min-w-0 truncate">Drag a name to reorder. Right-click a row to delete or rename.</span>
         )}
       </div>
       </div>
