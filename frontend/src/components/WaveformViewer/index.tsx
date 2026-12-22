@@ -314,16 +314,6 @@ export function WaveformViewer() {
     );
   }
 
-  const selectedLog = logTraces.find((trace) => trace.signalPath === selectedSignal);
-  let logMessage = '';
-  if (selectedLog && cursorTime != null) {
-    const data = waveformData[selectedLog.signalPath];
-    for (const change of data?.changes ?? []) {
-      if (change.time > cursorTime) break;
-      logMessage = change.value;
-    }
-  }
-
   return (
     <div data-capture="wave-display" className="h-full min-h-0 flex flex-col bg-wave-bg">
       <div
@@ -626,15 +616,15 @@ export function WaveformViewer() {
         )}
       </div>
 
-      <div className="border-t border-wave-border bg-wave-panel px-4 py-1.5 flex items-center justify-between">
-        <div className="text-xs text-wave-text/70">
+      <div className="shrink-0 border-t border-wave-border bg-wave-panel px-4 py-1.5 flex items-center justify-between gap-3 overflow-hidden">
+        <div className="min-w-0 max-w-[50%] shrink-0 overflow-hidden text-xs text-wave-text/70">
           {selectedDivider ? (
-            <span className="flex items-center gap-2">
-              <span className="text-wave-accent">Divider:</span>{' '}
-              <span className="font-mono">{selectedDivider.name || '(blank)'}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <span className="text-wave-accent shrink-0">Divider:</span>{' '}
+              <span className="font-mono truncate">{selectedDivider.name || '(blank)'}</span>
               <button
                 onClick={() => removeWaveRow(selectedDivider.id)}
-                className="p-0.5 hover:bg-wave-border rounded"
+                className="p-0.5 hover:bg-wave-border rounded shrink-0"
                 title="Remove divider"
               >
                 <X className="w-3 h-3" />
@@ -643,17 +633,14 @@ export function WaveformViewer() {
           ) : selectedSignal ? (
             <span className="flex items-center gap-2 min-w-0">
               <span className="text-wave-accent shrink-0">Selected:</span>
-              <span className="font-mono truncate">{selectedSignal}</span>
-              {logMessage && (
-                <span className="font-mono text-sky-300/90 truncate" title={logMessage}>{logMessage}</span>
-              )}
+              <span className="min-w-0 font-mono truncate" title={selectedSignal}>{selectedSignal}</span>
             </span>
           ) : (
-            <span>Drag a name to reorder. Right-click a row to delete or rename.</span>
+            <span className="block truncate">Drag a name to reorder. Right-click a row to delete or rename.</span>
           )}
         </div>
         {displayedSignals.length > 0 && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap gap-2">
             {displayedSignals.map((signal) => (
               <div
                 key={signal.path}
